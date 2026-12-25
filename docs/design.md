@@ -176,7 +176,8 @@ relic/
 
 1. 按热键时，先记录前台窗口的 HWND，供后面回填使用（前台是 Relic 自己时不记录）。取词有等待，放到独立线程，不卡事件循环。
 2. **Alt 热键的副作用**：热键吃掉了 `E`，原应用只看到 Alt 按下又松开，会激活菜单栏。热键触发时如果 Alt 还按着，就注入一个无用的虚拟键 `0xE8`（AutoHotkey 的"菜单屏蔽键"），Alt 松开就不算单击。
-3. **优先用 UI Automation**：取焦点元素的 `TextPattern`，调用 `GetSelection`。这种方式不碰剪贴板，原生控件、Chromium 和 Office 都支持。UIA 调用在单独的线程里跑，超过 300ms 就当作不支持。
+3. **优先用 UI Automation**：取焦点元素的 `TextPattern`，调用 `GetSelection`。这种方式不碰剪贴板，原生控件、Chromium 和 Office 都支持。UIA 调用在单独的线程里跑，超过 300ms 就当作这一次没读到。
+   - **读不到时重试**（最多 3 次，间隔 120ms）：Chromium（含 WebView2）是被 UIA 问到才去构建无障碍树的，冷启动的头一两次要么还没有 `TextPattern`、要么选区还是空的，等一会再读就能拿到。只有"选区为空"和"超时"才重试，明确不支持 `TextPattern` 的立刻交给回退方案，不白等。
    - UIA 能用、只是选区为空时，以 UIA 为准，**不回退**：VS Code 等编辑器没选中时按 Ctrl+C 会复制整行。
 4. **UIA 不支持时回退到 Ctrl+C**：
    - 先给剪贴板拍快照；
