@@ -149,12 +149,13 @@ relic/
 ### 4.4 IPC
 
 - **命令**
+  - `take_show()`：翻译窗口取走待显示的 `{ mode: "selection" | "input" | "compose", text, to }`，没有待办时返回 `null`。`text` 为 `null` 时保留窗口现有内容，为空串时清空；`to` 是 compose（终端）模式固定的目标语言。
   - `translate(req, channel)`：结果通过 Channel 推送，事件依次为 `Started → Delta* → Done | Error`。`Started` 带方向信息，`Done` 带后处理后的完整译文，前端用它替换流式拼出的内容
   - 翻译窗口：`cancel`、`hide`、`get_theme`、`resize_to_content`、`copy_text`、`paste_back`
   - 浮标：`fit_indicator`（按内容调整大小）
   - 配置与设置窗口：`get_config`、`set_config`（校验后保存，返回热键被占用等提示；翻译窗口的 📌 也用它）、`get_autostart`、`set_autostart`、`suspend_hotkeys`、`list_languages`、`open_config_file`
 - **事件**
-  - `relic://show`：载荷为 `{ mode: "selection" | "input" | "compose", text, to }`，`text` 为 null 时保留窗口现有内容；`to` 是 compose（终端）模式固定的目标语言
+  - `relic://show`：通知翻译窗口调用 `take_show`，事件本身不携带原文
   - `relic://theme`：解析后的主题 `light | dark`，发给所有窗口
   - `relic://indicator`：浮标状态 `working | error`
   - `relic://config-changed`
@@ -168,6 +169,7 @@ relic/
 - 关掉 `shadow`：DWM 的窗口阴影大小由系统固定，激活时很宽，不能调，只能关。关掉后原生圆角和 1px 细边框仍然保留，还会剩一圈很淡的阴影。
 - 启动时创建，设为隐藏；之后只调用 `show`、`hide`、`set_position`。目标：从按热键到窗口显示在 100ms 以内。
 - **隐藏时休眠**：翻译窗口和浮标隐藏后（启动时页面加载完也算），依次调用 WebView2 的 `SetIsVisible(false)`（可见的 WebView 不能挂起）、`SetMemoryUsageTargetLevel(LOW)`、`TrySuspend`，系统把渲染进程的内存页换出 RAM；显示前先 `SetIsVisible(true)` + `Resume`，再推 `relic://show` 事件、再显示窗口（挂起的页面收不到事件）。所有隐藏路径都走 `ui::hide_translate` / `hide_indicator`。前提是前端隐藏时没有要跑的任务：请求、热键、键盘钩子都在 Rust 侧；JS 计时器会暂停，所以显示时要清掉上次的提示。`webview2-com`、`windows-core` 的版本必须和 wry 用的一致。
+- **首次唤醒**：WebView2 报告页面加载完成时，React 不一定已注册 `relic://show` 监听器。此时休眠，第一次划词可能已经取到文字、窗口也出现在选区旁，但通知发得太早，原文框仍是空的。Rust 在唤醒前暂存最新一次显示内容，前端注册完监听器后主动取一次，之后收到通知再取。取走即清空，避免重复翻译；隐藏窗口时也清空未领取的内容。
 - 在 Win11 22H2 及以上版本，Acrylic 由 DWM 的系统背景（`DWMSBT_TRANSIENTWINDOW`）实现，拖动时不卡。本机是 26100，满足条件。
 - **圆角（已定）**：用原生圆角，调用 `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)`，半径由系统固定（约 8px），和真实磨砂配合。不用 CSS `border-radius` 自己画圆角，因为 Acrylic 会铺满整个矩形窗口，圆角外面也会有磨砂。1px 细边框也由 DWM 原生绘制，CSS 不再画边框。
 - 注意：CSS 的 `backdrop-filter` 只能模糊 WebView 内部的内容，模糊不到窗口后面的桌面，所以磨砂必须靠原生 Acrylic。
@@ -339,3 +341,4 @@ inline = """..."""
 - 0.1.0（2026-11-09）：MVP。
 - 0.1.1（2026-11-10）：修复 Chrome 等 Chromium 应用里双击 Alt 时焦点跑到工具栏；翻译窗口加回 📌 固定按钮。
 - 0.1.2（2026-11-19）：翻译窗口和浮标隐藏时 WebView2 休眠，隐藏后常驻内存（私有工作集）从约 135 MB 降到约 15 MB。
+- 0.1.3（2026-12-30）：修复首次按 Alt+E 划词时翻译窗口偶尔丢失原文的问题；Chromium 等应用首次读取选区为空或超时时会自动重试。

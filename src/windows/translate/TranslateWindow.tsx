@@ -135,7 +135,12 @@ export function TranslateWindow() {
   }, []);
 
   useEffect(() => {
-    const unlisten = events.onShow(({ mode, text, to }) => {
+    let active = true;
+    const receive = async () => {
+      if (!active) return;
+      const payload = await ipc.takeShow();
+      if (!payload) return;
+      const { mode, text, to } = payload;
       // 隐藏时页面被挂起，计时器也停了，上次的提示不能带到这次
       clearTimeout(noticeTimer.current);
       setNotice("");
@@ -147,8 +152,12 @@ export function TranslateWindow() {
         if (text.trim()) translate(text);
       }
       if (mode !== "selection") requestAnimationFrame(() => sourceRef.current?.focus());
-    });
+    };
+    // 先监听再补取：首次唤醒时通知可能已经发过了，两条路径只会取到一次。
+    const unlisten = events.onShow(receive);
+    unlisten.then(receive);
     return () => {
+      active = false;
       unlisten.then((f) => f());
     };
   }, [translate]);

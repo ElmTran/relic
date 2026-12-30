@@ -1,5 +1,7 @@
 //! 窗口创建后的设置、定位、显示和隐藏，以及主题。
 
+use std::sync::Mutex;
+
 use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewWindow, WindowEvent,
@@ -24,13 +26,31 @@ pub enum ShowMode {
     Compose,
 }
 
-#[derive(Clone, Serialize)]
-struct ShowPayload<'a> {
+#[derive(Serialize)]
+pub struct ShowPayload {
     mode: ShowMode,
     /// None 表示保留窗口里现有内容
-    text: Option<&'a str>,
+    text: Option<String>,
     /// Compose 模式下固定的目标语言
-    to: Option<&'a str>,
+    to: Option<String>,
+}
+
+/// 页面可能在 React 注册监听器前就休眠。事件只负责通知，内容留到前端取走。
+#[derive(Default)]
+pub struct PendingShow(Mutex<Option<ShowPayload>>);
+
+impl PendingShow {
+    fn put(&self, mode: ShowMode, text: Option<&str>, to: Option<&str>) {
+        let mut pending = self.0.lock().unwrap();
+        // 只保留最新内容；托盘等只要求显示窗口的操作不能覆盖还没取走的选区。
+        if text.is_some() || pending.is_none() {
+            *pending = Some(ShowPayload { mode, text: text.map(str::to_owned), to: to.map(str::to_owned) });
+        }
+    }
+
+    fn take(&self) -> Option<ShowPayload> {
+        self.0.lock().unwrap().take()
+    }
 }
 
 /// 浮标显示的状态
@@ -85,9 +105,9 @@ fn show(app: &AppHandle, mode: ShowMode, text: Option<&str>, to: Option<&str>) {
     let Some(win) = translate_window(app) else { return };
     let started = std::time::Instant::now();
 
-    // 先唤醒（挂起的页面收不到事件），再推内容，最后显示，避免闪一下旧内容
+    app.state::<PendingShow>().put(mode, text, to);
     crate::platform::webview::set_awake(&win, true);
-    let _ = win.emit_to(TRANSLATE, "relic://show", ShowPayload { mode, text, to });
+    let _ = win.emit_to(TRANSLATE, "relic://show", ());
     if !win.is_visible().unwrap_or(false) {
         if let Some(pos) = placement(app, &win, mode) {
             let _ = win.set_position(pos);
@@ -104,6 +124,7 @@ fn show(app: &AppHandle, mode: ShowMode, text: Option<&str>, to: Option<&str>) {
 /// 翻译窗口的所有隐藏方式（Esc、关闭按钮、Alt+F4、失焦、回填）都走这里
 pub fn hide_translate(app: &AppHandle) {
     if let Some(win) = translate_window(app) {
+        app.state::<PendingShow>().take();
         let _ = win.hide();
         crate::platform::webview::set_awake(&win, false);
     }
@@ -271,6 +292,14 @@ pub fn hide_indicator(app: &AppHandle) {
 // ---- 命令 ----
 
 #[tauri::command]
+pub fn take_show(window: WebviewWindow, pending: tauri::State<'_, PendingShow>) -> Option<ShowPayload> {
+    if window.label() != TRANSLATE {
+        return None;
+    }
+    pending.take()
+}
+
+#[tauri::command]
 pub fn hide(app: AppHandle) {
     hide_translate(&app);
 }
@@ -311,4 +340,39 @@ pub fn resize_to_content(window: WebviewWindow, height: f64) -> Result<(), Strin
 #[tauri::command]
 pub fn fit_indicator(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     window.set_size(tauri::LogicalSize::new(width.ceil(), height.ceil())).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 先有选区再注册监听也只取到一次() {
+        let pending = PendingShow::default();
+        pending.put(ShowMode::Selection, Some("first"), None);
+        // 注册完成后的补取和事件通知可能同时到达。
+        assert_eq!(pending.take().unwrap().text.as_deref(), Some("first"));
+        assert!(pending.take().is_none());
+    }
+
+    #[test]
+    fn 最新选区覆盖旧的但只显示窗口不会清空选区() {
+        let pending = PendingShow::default();
+        pending.put(ShowMode::Selection, Some("old"), None);
+        pending.put(ShowMode::Selection, Some("new"), None);
+        pending.put(ShowMode::Input, None, None);
+        let payload = pending.take().unwrap();
+        assert!(matches!(payload.mode, ShowMode::Selection));
+        assert_eq!(payload.text.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn 输入翻译显式清空原文不重放旧选区() {
+        let pending = PendingShow::default();
+        pending.put(ShowMode::Selection, Some("old"), None);
+        pending.put(ShowMode::Input, Some(""), None);
+        let payload = pending.take().unwrap();
+        assert!(matches!(payload.mode, ShowMode::Input));
+        assert_eq!(payload.text.as_deref(), Some(""));
+    }
 }

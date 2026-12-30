@@ -19,6 +19,7 @@ export interface ShowPayload {
 export type IndicatorState = { state: "working" } | { state: "error"; message: string };
 
 export const ipc = {
+  takeShow: () => invoke<ShowPayload | null>("take_show"),
   hide: () => invoke<void>("hide"),
   getTheme: () => invoke<ResolvedTheme>("get_theme"),
   resizeToContent: (height: number) => invoke<void>("resize_to_content", { height }),
@@ -42,8 +43,7 @@ export const ipc = {
 };
 
 export const events = {
-  onShow: (cb: (p: ShowPayload) => void): Promise<UnlistenFn> =>
-    listen<ShowPayload>("relic://show", (e) => cb(e.payload)),
+  onShow: (cb: () => void): Promise<UnlistenFn> => listen("relic://show", cb),
   onTheme: (cb: (t: ResolvedTheme) => void): Promise<UnlistenFn> =>
     listen<ResolvedTheme>("relic://theme", (e) => cb(e.payload)),
   onIndicator: (cb: (s: IndicatorState) => void): Promise<UnlistenFn> =>

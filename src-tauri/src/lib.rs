@@ -23,6 +23,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         // 配置在创建窗口之前就要可用：前端页面可能在 setup 之前调用命令
         .manage(config::load())
+        .manage(ui::PendingShow::default())
         .manage(hotkeys::Hotkeys::default())
         .manage(orchestrator::Translator::new())
         .manage(orchestrator::PasteTarget::default())
@@ -44,6 +45,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ui::take_show,
             ui::hide,
             ui::get_theme,
             ui::resize_to_content,

@@ -1,6 +1,6 @@
 [package]
 name = "relic"
-version = "0.1.2"
+version = "0.1.3"
 description = "Relic 桌面翻译"
 edition = "2024"
 
